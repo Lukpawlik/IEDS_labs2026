@@ -1,0 +1,91 @@
+---
+title: "IEDS - Methodological workshop 2026"
+author: "Łukasz Pawlik"
+format:
+ html:
+  code-tools: true
+  code-fold: true
+  toc: true
+  toc-location: right
+warning: false
+---
+
+# Methodological workshop (Dynamic plots and data animations)
+
+## IEDS 2026 - International Environmental Doctoral School
+
+![Time series](https://raw.github.com/Lukpawlik/SN_figures/main/kasprowy_sniezka1.png) Note: when using a GitHub link, remove 'blob' and add 'raw' before 'github.com'
+
+## Introduction
+
+First, we get data from two synoptic stations in Poland: Kasprowy Wierch and Śnieżka. The first is located in the Tatry Mountains, and the second is in the Karkonosze Mountains. We are interested in the daily temperature observations between 2010 and 2020.
+
+### Data download and transformation
+
+```{r}
+pacman::p_load("gganimate", "climate", "dplyr")
+
+library(gganimate)#animations
+library(climate)#climate data download
+
+kasprowy <- meteo_imgw(interval = "daily", year = 2010:2020, station = "KASPROWY WIERCH")
+sniezka <- meteo_imgw(interval = "daily", year = 2010:2020, station = "ŚNIEŻKA")
+
+```
+
+Two datasets are modified and merged into one table.
+It will make plotting easier.
+
+```{r}
+library(dplyr)
+
+kasprowy1 <- kasprowy %>%
+  dplyr::select(2:6, 8)
+sniezka1 <- sniezka %>%
+  dplyr::select(2:6, 8)
+
+ks <- rbind(kasprowy1, sniezka1)
+```
+
+When plotting a time series, a column with dates is necessary. To have it, we created a new column with combined information from three columns (yy, mmm, day) and converted the character type of data into dates.
+
+```{r}
+ks1 <- ks %>%
+  mutate(date = as.Date(paste(ROK, MC, DZ, sep = "-")))
+```
+
+When using the notation "package_name::function_name()", you do not need to call a package using the library() function.
+
+### Plotting
+
+```{r}
+ggplot2::ggplot()+
+  geom_line(ks1, mapping = aes(x = date, 
+                               y = STD, 
+                               color = POST),
+            linewidth = 0.1,
+            alpha = 0.5)+
+  geom_point(ks1[ks1$STD>10,], mapping = aes(x = date,
+                                             y = STD), 
+             color = "red", 
+             size = 0.1)+
+  theme(legend.position = "none", axis.title.x = element_blank())+
+  labs(y = "mean daily temperature (ºC)")+
+  facet_wrap(~POST)
+```
+
+Create animation.
+
+```{r}
+
+anim_ks <- ggplot()+
+  geom_line(ks1, mapping = aes(x=date, y=STD, color = POST))+
+  geom_point(ks1[ks1$STD>10,], mapping = aes(x=date, y=STD), color = "red")+
+  theme(legend.position = "none", axis.title.x = element_blank())+
+  labs(y = "mean daily temperature (ºC)")+
+  facet_wrap(~POST)+
+  transition_reveal(date)+
+  ease_aes('linear')
+anim_ks
+```
+
