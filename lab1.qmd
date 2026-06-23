@@ -1,0 +1,428 @@
+---
+title: "IEDS - Methodological workshop 2026"
+author: "Łukasz Pawlik"
+format:
+ html:
+  code-tools: true
+  code-fold: true
+  toc: true
+  toc-location: right
+warning: false
+---
+
+# Methodological workshop
+
+## IEDS 2026 - International Environmental Doctoral School
+
+![Time series](lab1_files/mlawa_station_trend.png)
+
+## Introduction
+
+```{r}
+library(leaflet) #dynamic and interactive maps
+library(mapview) #interactive viewing of spatial data
+
+#Two selected stations on the World map.
+
+cs <- leaflet() %>% setView(lng = 74, lat = 35, zoom=4) %>%
+  addTiles() %>% addMarkers(73.46787147731179, 34.357776459608, label = "Muzaffarabad") %>%
+  addMarkers(76.77709324290086, 30.7281149621589, label = "Chandigarh")
+cs
+
+```
+
+## Packages
+
+Load R packages. Before that you might need to install the *pacman* package.
+
+```{r}
+
+pacman::p_load("GSODR", "ggplot2", "rnaturalearth", "dplyr", "rmarkdown", "ggpubr", "leaflet", "lubridate", "mapview", "forecast", "imputeTS",
+               "gt", "magick")
+
+library(GSODR)
+library(ggplot2)
+library(rnaturalearth)
+library(dplyr)
+```
+
+## Problem
+
+### Climate station search
+
+We will try to find the nearest station to [Muzaffarabad]{style="color:red;"} and [Chandigarh]{style="color:blue;"}.
+
+```{r}
+muzaffarabad <- nearest_stations(LAT = 34.357776459608, LON = 73.46787147731179, 
+                                 distance=10)
+
+chandigarh <- nearest_stations(LAT = 30.7281149621589, LON = 76.77709324290086, 
+                               distance=10)
+station_info <- rbind(muzaffarabad, chandigarh)
+station_info
+```
+
+With information from the table, we can set a correct interval for data download. #The first station (415320) contains only eight observations, so we will focus on the second station.
+
+### Download the data
+
+```{r}
+muzzaffarabad1 <- get_GSOD(years = 2006:2020, station = "415225-99999")
+chandigarh1 <- get_GSOD(years = 2006:2023, station = "427052-99999")
+```
+
+With this dataset, we get more observations, but still, it is largely incomplete. Note that all units are converted to International System of Units (as written in a description of the get_GSODR function).
+
+```{r}
+?get_GSOD #call the function description
+```
+
+### Analyses
+
+How has the temperature changed in Muzzafarabad over the past decades?
+
+```{r, fig.cap="Temperature in Muzzafarabad"}
+plot1 <- ggplot()+
+  geom_line(data = muzzaffarabad1, mapping = aes(x=YEARMODA, y=TEMP))+
+  ggtitle("Temperature (ºC) in Muzzafarabad - station 415225")+
+  ylab("temperature (ºC)")+
+  xlab("days")+
+  theme(plot.title = element_text(color = "blue"),
+        axis.title.y = element_text(color = "red"))
+plot1
+```
+
+With this dataset, we get largely incomplete information.
+
+```{r, fig.cap="Temperature in Chandigarh"}
+plot2 <- ggplot()+
+  geom_line(data = chandigarh1, mapping = aes(x=YEARMODA, y=TEMP))+
+  ggtitle("Temperature (ºC) in Chandigarh - station 427052")+
+  ylab("temperature (ºC)")+
+  xlab("days")+
+  theme(plot.title = element_text(color = "blue"), axis.title.y = element_text(color = "red"))
+plot2
+```
+
+Note that YEARMODA variable is in "Date" format. ggplot2 will recognize the date format and use dates correctly to construct the time series.
+
+Arrange two plots in one figure.
+
+```{r, fig.cap="Two plots, one figure."}
+library(ggpubr)
+ggarrange(plot1, plot2, nrow = 2)
+```
+
+Adding missing dates to the time series.
+
+We first define the sequence of dates for which values will be interpolated. The sequence is built following the information from the first cells of the YEAR, MONTH, and DAY columns, converted into the date format using the ymd() function, and the information on the dataset length we got after using the length() function.
+
+The result is a table with calendar dates only.
+
+```{r}
+library(lubridate) #functions to work with date-times and time-spans
+empty_df <- data.frame(YEARMODA = seq(ymd(paste(chandigarh1[1,YEAR], 
+                                                chandigarh1[1,MONTH], 
+                                                chandigarh1[1,DAY], sep="-")), 
+                                      ymd(paste(chandigarh1[length(chandigarh1$STNID),YEAR],
+                                                chandigarh1[length(chandigarh1$STNID),MONTH],
+                                                chandigarh1[length(chandigarh1$STNID),DAY], sep="-")), 
+                                      by = 'days'))
+
+```
+
+Now, we can combine it with the dataset but only select the information on temperature.
+
+```{r}
+chandigarh1a <- left_join(empty_df, chandigarh1, by = "YEARMODA") %>%
+  dplyr::select(YEARMODA, TEMP)
+```
+
+How does it look with NA values?
+
+```{r}
+ggplot()+
+  geom_line(chandigarh1a, mapping = aes(x=YEARMODA, y=TEMP))+
+  theme_bw()
+```
+
+The dataset can be inspected using the View() function or by clicking the dataset name in the Environment panel in RStudio.
+
+By using the *summary()* function, we get information about 1949 NA values.
+
+```{r}
+summary(chandigarh1a) #is this a good way?
+n_values <- sum(is.na(chandigarh1a))
+percentage <- round((n_values/dplyr::count(chandigarh1a))*100,1)
+percentage1 <- length(chandigarh1a[chandigarh1a$TEMP == "NA",2])/length(chandigarh1a$YEARMODA)*100
+
+```
+
+`{r} n_values` NA values are over `{r} percentage`% of the observations (calculated using the length *function* `{r} percentage1`%).
+
+Another way to check the data completeness.
+
+```{r}
+library(Amelia) #package for missing data
+
+missmap(chandigarh1a)
+miss_values <- length(chandigarh1a[chandigarh1a$TEMP == "NA",2])/(2*length(chandigarh1a$YEARMODA))*100
+
+```
+
+The plot shows `{r} miss_values`% of missing observations, but it takes into account the "YEARMODA" column.
+
+This code is also an example of how, in the R function, outcomes representing specific values can be mixed with numbers during calculations.
+
+## Climate time series evaluation and exploration
+
+```{r}
+start_year <- chandigarh1[1,"YEAR"]
+```
+
+Now, we can transform the data into a ts object containing the mean daily temperature since `{r} start_year`.
+
+```{r}
+chandigarh1a_ts <- ts(chandigarh1a$TEMP, start = c(2015,12,08), frequency = 365.25)
+
+```
+
+### TS interpolation
+
+Time series interpolation with two functions applied to the same dataset.
+
+```{r}
+library(forecast) #methods and tools for displaying and analyzing univariate time series forecasts
+
+chandigarh1a_int <- na.interp(chandigarh1a_ts)
+
+library(imputeTS) #time series missing value imputation
+
+chandigarh1a_int1 <- na.interpolation(chandigarh1a_ts, option = "stine")
+
+```
+
+Plotting the time series.
+
+```{r, fig.cap="Interpolated TS"}
+plot1_int <- autoplot(chandigarh1a_int, series = "interpolated")+
+  autolayer(chandigarh1a_ts, series = "original")+
+  scale_color_manual(values = c("interpolated" = "red", "original"="black"))+
+  ylab("temperature (ºC)")+
+  labs(subtitle = "forecast::na_interp()")+
+  theme(legend.title = element_text(size=18),
+        legend.text = element_text(size=16),
+        axis.text.x = element_text(size=14),
+        axis.text.y = element_text(size=14),
+        axis.title.x = element_text(size=14),
+        axis.title.y = element_text(size=14),
+        legend.position = "none",
+        plot.subtitle = element_text(size = 16, face = "bold.italic"))
+plot1_int
+```
+
+Plotting.
+
+```{r, fig.cap="Interpolated TS"}
+plot2_int <- autoplot(chandigarh1a_int1, series = "interpolated")+
+  autolayer(chandigarh1a_ts, series = "original")+
+  scale_color_manual(values = c("interpolated" = "red", "original"="black"))+
+  ylab("temperature (ºC)")+
+  labs(subtitle = "imputeTS::na_interpolation()")+
+  theme(legend.title = element_text(size=18),
+        legend.text = element_text(size=16),
+        axis.text.x = element_text(size=14),
+        axis.text.y = element_text(size=14),
+        axis.title.x = element_text(size=14),
+        axis.title.y = element_text(size=14),
+        legend.position = "bottom",
+        plot.subtitle = element_text(size = 16, face = "bold.italic"))
+plot2_int
+```
+
+Arranging two plots.
+
+```{r}
+ggarrange(plot1_int, plot2_int, nrow = 2)
+```
+
+### TS decomposition.
+
+Decomposition of the time series using the STL method (seasonal, trend, and irregular components using loess). The time series was modified by filling the gaps during the interpolation procedure.
+
+```{r}
+chandigarh1a_int_stl <- mstl(chandigarh1a_int, lambda = "auto")
+autoplot(chandigarh1a_int_stl)
+```
+
+We will now find only 5% of days with the highest temperatures. This task can be done by using the quantile() function.
+
+For Chandigarh (we use data before interpolation).
+
+```{r}
+temp_max_chandigarh <- quantile(chandigarh1a$TEMP, 0.95, na.rm = TRUE)
+temp_max_chandigarh#what is the temperature value for the 95 percentile?
+```
+
+Now, we need to filter the dataset.
+
+```{r}
+chandigarh_data95 <- chandigarh1a %>%
+  dplyr::filter(TEMP > temp_max_chandigarh)
+```
+
+How many observations are left?
+
+```{r}
+str(chandigarh_data95)
+```
+
+Which day was the hottest day according to this data?
+
+```{r}
+chandigarh1a |> dplyr::filter(TEMP == max(TEMP, na.rm = TRUE))
+```
+
+Or it can be found out in this way.
+
+```{r}
+subset(chandigarh1a, TEMP == max(TEMP, na.rm = TRUE))
+```
+
+Or in this way:
+
+```{r}
+chandigarh1a[which.max(chandigarh1a$TEMP),]
+```
+
+Which year has the highest number of days with a temperature over the 95 percentile? Note that the dataset before interpolation is used here.
+
+```{r}
+temp_frequency_chandigarh1 <- chandigarh1 %>%
+  dplyr::group_by(YEAR) %>%
+  dplyr::filter(TEMP > temp_max_chandigarh) %>%
+  dplyr::summarize(n_days = length(TEMP), max_temp95 = max(TEMP, na.rm = TRUE))
+
+temp_frequency_chandigarh1
+```
+
+We now change the column names.
+
+```{r}
+colnames(temp_frequency_chandigarh1) <- c("year", "days", "max_temp")
+```
+
+The table can be saved as an image using the gt library.
+
+```{r}
+library(gt) #package supporting building display tables
+
+t1 <- gt(temp_frequency_chandigarh1)
+t1
+```
+
+```{r}
+plot_temp <- ggplot()+
+  geom_col(data = temp_frequency_chandigarh1, 
+           mapping = aes(x=year, y=days)) +
+  ylab("number of days")+
+  ggtitle(paste0("Number of days with the temperature over ",temp_max_chandigarh, " (95 percentile)"))+
+  labs(subtitle = "in Chandigarh (2015-2023)")
+plot_temp
+```
+
+Using the **magick** package, we combine the bar chart and the table of the annual number of days with the mean daily temperature over the 95 percentile.
+
+```{r}
+library(magick)
+
+#Read the images saved in the previous steps.
+
+table1_image <- image_read("https://raw.github.com/Lukpawlik/SN_figures/main/temp_max_table.png") |>
+  image_scale("250x")
+bar_plot_temp <- image_read("https://raw.github.com/Lukpawlik/SN_figures/main/bar_plot_temperature.png") |>
+  image_scale("600x")
+```
+
+Combine two images.
+
+```{r}
+image2 <- image_composite(bar_plot_temp, table1_image, offset = "+340+70")
+image2
+```
+
+Second option.
+
+```{r}
+library(patchwork)
+plot_temp + t1
+
+```
+
+## Spatial domain - climate data
+
+The next step is to download the selected country and year data.
+
+```{r}
+pacman::p_load("rgeoboundaries", "ggrepel")
+
+brazil <- get_GSOD(years=2023, country = "Brazil")
+
+#Station names.
+length(unique(brazil$NAME))
+#print only 10 station names
+print(unique(brazil$NAME)[1:10])
+```
+
+We will select the data for 2023.
+
+```{r}
+max_temp_brazil <- brazil %>%
+  group_by(NAME, LATITUDE, LONGITUDE) %>%
+  mutate(max_temp = max(MAX)) %>%
+  filter(MAX == max_temp) %>%
+  data.frame()
+max_temp_brazil
+```
+
+Arranging the table.
+
+```{r}
+max_temp_brazil1 <- max_temp_brazil %>%
+  dplyr::arrange(desc(max_temp)) %>%
+  select(NAME, LATITUDE, LONGITUDE, max_temp, YEARMODA) %>%
+  as.data.frame() %>%
+  data.frame()
+max_temp_brazil1
+
+max_temp_brazil2 <- max_temp_brazil1[1:10,] %>%
+  gt() %>%
+  cols_width(everything() ~ px(150)) %>%
+  data_color(columns = max_temp,
+             palette = "viridis")
+max_temp_brazil2
+```
+
+We can show this data on the map.
+
+```{r}
+library(rgeoboundaries) #provides access to the geoBoundaries international boundary database https://www.geoboundaries.org
+
+brazil_map <- gb_adm0("Brazil")
+```
+
+Plotting.
+
+```{r}
+library(ggrepel) #provides text and label geoms for 'ggplot2' that help to avoid overlapping text labels
+
+ggplot()+
+  geom_sf(data = brazil_map, fill="white")+
+  geom_point(data = max_temp_brazil, 
+             mapping = aes(x = LONGITUDE, y = LATITUDE,
+                           color = max_temp))+
+  geom_point(max_temp_brazil1[1:10,], mapping = aes(x = LONGITUDE, y = LATITUDE))+
+  geom_text_repel(max_temp_brazil1[1:10,], mapping = aes(x = LONGITUDE, y = LATITUDE, label = NAME), size=3)+
+  scale_color_gradientn(colors = c("blue", "yellow", "red"))+
+  ggtitle("Maximum daily temperature in 2023")
+```
